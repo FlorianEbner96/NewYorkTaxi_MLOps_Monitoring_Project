@@ -4,6 +4,46 @@ Use this repository as a **template** for your MLOps project. You will turn a no
 
 The training notebook is included so you can start from the model used in the monitoring lesson. Keep your project small and use pull requests in your own repository to track your work, even when working alone.
 
+## Project Progress
+
+Deliverables from [project-description.md](project-description.md), checked off as they are completed.
+
+| Step | Deliverable | Status | Where |
+|---|---|---|---|
+| 1. Refactor training code | Training code outside the notebook | ✅ | [src/preprocess.py](src/preprocess.py), [src/train.py](src/train.py) |
+| | A repeatable training command | ✅ | [Train the Model](#train-the-model) |
+| | A saved model artifact | ✅ | `models/model.joblib` (git-ignored) + MLflow registry |
+| 2. Track data and experiments | DVC metadata committed to the repository | ⬜ | |
+| | An MLflow run showing a successful training execution | ⬜ | |
+| 3. Automate training | A working GitHub Actions workflow | ⬜ | |
+| | Evidence that the workflow completes successfully | ⬜ | |
+| 4. Serve the model | Runnable API code | ⬜ | |
+| | An example request that returns a prediction | ⬜ | |
+| 5. Add monitoring | Visible Prometheus metrics | ⬜ | |
+| | A Grafana dashboard with at least one useful panel | ⬜ | |
+| | Evidently output connected to the prediction flow | ⬜ | |
+
+## Train the Model
+
+Run from the repository root (after `uv sync` and `cp .env.example .env`, see [Setup](#setup)):
+
+```bash
+uv run python -m src.train                          # defaults: --year 2024 --month 1 --color green
+uv run python -m src.train --year 2024 --month 2    # train on another month
+```
+
+The command:
+
+1. Downloads `data/<color>_tripdata_<year>-<month>.parquet` if it is not present yet.
+2. Computes trip duration, removes outliers (1–60 min, 0.1–100 miles) and keeps `PULocationID`, `DOLocationID`, `trip_distance`.
+3. Trains a `DictVectorizer` + `LinearRegression` pipeline on an 80/20 split (`random_state=42`).
+4. Saves the model to `models/model.joblib`.
+5. Logs tags, the test RMSE and the model to the MLflow experiment `green-taxi-monitoring`, registers it as `green-taxi-ride-duration` and moves the `production` alias to the new version.
+
+Baseline (green taxi, January 2024): **test RMSE = 5.0688 minutes**, identical to the original notebook.
+
+Inspect runs with `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000`.
+
 ## Learning Objectives
 
 By the end of this repository, you should be able to:
@@ -25,6 +65,7 @@ By the end of this repository, you should be able to:
 
 | File / Folder | Description |
 |---|---|
+| [**src**](src/) | Refactored taxi training code: preprocessing and the `src.train` entry point. |
 | [**assets**](assets/) | Visual aids referenced in the repository. |
 | [**solution/README.md**](solution/README.md) | Optional reference workflow using Iris, DVC, MLflow, FastAPI, and monitoring. |
 | [**solution/src**](solution/src/) | Data preparation, training, API, and report scripts for the reference solution. |
