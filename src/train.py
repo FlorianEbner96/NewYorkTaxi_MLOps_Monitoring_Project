@@ -136,7 +136,8 @@ def main(year: int, month: int, color: str, test_size: float, random_state: int)
 
         model_path = save_model(pipeline)
         METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n")
+        # newline="\n": identical bytes (and DVC hash) on Windows and Linux CI
+        METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n", newline="\n")
         mlflow.log_artifact(str(METRICS_PATH), artifact_path="reports")
 
         model_info = mlflow.sklearn.log_model(

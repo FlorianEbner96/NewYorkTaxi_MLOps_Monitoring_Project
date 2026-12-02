@@ -1,0 +1,104 @@
+name: Train taxi model
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "dvc.yaml"
+      - "dvc.lock"
+      - "params.yaml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/train.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "dvc.yaml"
+      - "dvc.lock"
+      - "params.yaml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/train.yaml"
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+  pull-requests: write # CML comments the metrics on the pull request
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # full history so metrics can be compared with main
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: "0.13.5"
+
+      - name: Install dependencies
+        run: uv sync --locked # Python 3.13 from .python-version
+
+      # The local DVC remote is not reachable from GitHub, so the data is
+      # re-downloaded from the TLC source by the `download` stage instead.
+      - name: Download data (DVC stage `download`)
+        run: uv run dvc repro download
+
+      - name: Check data matches the committed version
+        run: |
+          if ! git diff --exit-code dvc.lock; then
+            echo "::error title=Training data changed::The downloaded file does not match the hash in dvc.lock. The TLC source data changed."
+            exit 1
+          fi
+
+      - name: Warn if dvc.lock is outdated
+        run: |
+          if uv run dvc status train | grep -q "changed deps"; then
+            echo "::warning title=dvc.lock is outdated::Code, params or uv.lock changed since dvc.lock was committed. Run 'uv run dvc repro' locally and commit dvc.lock."
+          fi
+
+      - name: Train model (DVC stage `train`, logs to MLflow)
+        run: uv run dvc repro train
+
+      - name: Build metrics report
+        run: |
+          {
+            echo "## Training metrics"
+            echo
+            uv run dvc metrics show --md
+            echo "## Compared with main"
+            echo
+            uv run dvc metrics diff origin/main --all --md
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up CML
+        if: github.event_name == 'pull_request'
+        uses: iterative/setup-cml@v2.1.0
+
+      - name: Comment metrics on the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: cml comment create report.md
+
+      - name: Upload model and MLflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-run-${{ github.sha }}
+          path: |
+            models/model.joblib
+            reports/metrics.json
+            mlflow.db
+            mlruns/
+          if-no-files-found: error

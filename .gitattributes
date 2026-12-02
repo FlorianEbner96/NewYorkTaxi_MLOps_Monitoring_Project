@@ -1,0 +1,5 @@
+# LF everywhere so DVC hashes in dvc.lock match on Windows and in Linux CI.
+* text=auto eol=lf
+*.parquet binary
+*.joblib binary
+*.png binary
