@@ -9,6 +9,8 @@ import hashlib
 import json
 import logging
 import os
+import sys
+import tempfile
 from pathlib import Path
 
 import click
@@ -31,6 +33,8 @@ MODEL_PATH = ROOT_DIR / "models" / "model.joblib"
 METRICS_PATH = ROOT_DIR / "reports" / "metrics.json"
 EXPERIMENT_NAME = "green-taxi-monitoring"
 REGISTERED_MODEL_NAME = "green-taxi-ride-duration"
+# Reference data for drift monitoring, stored next to the model in the MLflow run.
+REFERENCE_ARTIFACT = "reference/reference.parquet"
 
 logging.getLogger("mlflow.utils").setLevel(logging.WARNING)
 
@@ -56,6 +60,16 @@ def evaluate(pipeline: Pipeline, X: pd.DataFrame, y: pd.Series) -> float:
 def file_md5(path: Path) -> str:
     """Same hash DVC records in dvc.lock, so a run can be traced to its data version."""
     return hashlib.md5(path.read_bytes()).hexdigest()
+
+
+def log_reference(pipeline: Pipeline, X_test: pd.DataFrame) -> None:
+    """Log the test features + predictions as the drift reference of this model."""
+    reference = X_test.copy()
+    reference["prediction"] = pipeline.predict(X_test.to_dict(orient="records"))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / Path(REFERENCE_ARTIFACT).name
+        reference.to_parquet(path, index=False)
+        mlflow.log_artifact(str(path), artifact_path=str(Path(REFERENCE_ARTIFACT).parent))
 
 
 def save_model(pipeline: Pipeline, path: Path = MODEL_PATH) -> Path:
@@ -93,6 +107,10 @@ def register_model(model_info, run_id: str) -> str:
 @click.option("--test-size", default=0.2, show_default=True)
 @click.option("--random-state", default=42, show_default=True)
 def main(year: int, month: int, color: str, test_size: float, random_state: int) -> None:
+    # MLflow prints an emoji link when logging to a server; don't crash on
+    # Windows consoles (cp1252) that cannot encode it.
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
     load_dotenv()
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     mlflow.set_experiment(EXPERIMENT_NAME)
@@ -139,6 +157,7 @@ def main(year: int, month: int, color: str, test_size: float, random_state: int)
         # newline="\n": identical bytes (and DVC hash) on Windows and Linux CI
         METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n", newline="\n")
         mlflow.log_artifact(str(METRICS_PATH), artifact_path="reports")
+        log_reference(pipeline, X_test)
 
         model_info = mlflow.sklearn.log_model(
             sk_model=pipeline, name="mlflow-model", serialization_format="skops"
