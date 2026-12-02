@@ -1,9 +1,12 @@
 """Train the taxi trip-duration model, save it locally and log it to MLflow.
 
 Usage:
+    uv run dvc repro                   # full pipeline with params.yaml
     uv run python -m src.train [--year 2024] [--month 1] [--color green]
 """
 
+import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -21,21 +24,20 @@ from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline, make_pipeline
 
-from src.preprocess import FEATURES, ROOT_DIR, TARGET, load_data
+from src.download import ROOT_DIR, download_data
+from src.preprocess import FEATURES, TARGET, preprocess
 
 MODEL_PATH = ROOT_DIR / "models" / "model.joblib"
+METRICS_PATH = ROOT_DIR / "reports" / "metrics.json"
 EXPERIMENT_NAME = "green-taxi-monitoring"
 REGISTERED_MODEL_NAME = "green-taxi-ride-duration"
-TEST_SIZE = 0.2
-RANDOM_STATE = 42
 
 logging.getLogger("mlflow.utils").setLevel(logging.WARNING)
 
 
-def split(df: pd.DataFrame):
-    """80/20 train/test split, same seed as the notebook baseline."""
+def split(df: pd.DataFrame, test_size: float, random_state: int):
     return train_test_split(
-        df[FEATURES], df[TARGET], test_size=TEST_SIZE, random_state=RANDOM_STATE
+        df[FEATURES], df[TARGET], test_size=test_size, random_state=random_state
     )
 
 
@@ -46,10 +48,14 @@ def train(X_train: pd.DataFrame, y_train: pd.Series) -> Pipeline:
     return pipeline
 
 
-def evaluate(pipeline: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> float:
-    """Return the test RMSE in minutes."""
-    y_pred = pipeline.predict(X_test.to_dict(orient="records"))
-    return float(root_mean_squared_error(y_test, y_pred))
+def evaluate(pipeline: Pipeline, X: pd.DataFrame, y: pd.Series) -> float:
+    """Return the RMSE in minutes."""
+    return float(root_mean_squared_error(y, pipeline.predict(X.to_dict(orient="records"))))
+
+
+def file_md5(path: Path) -> str:
+    """Same hash DVC records in dvc.lock, so a run can be traced to its data version."""
+    return hashlib.md5(path.read_bytes()).hexdigest()
 
 
 def save_model(pipeline: Pipeline, path: Path = MODEL_PATH) -> Path:
@@ -84,12 +90,17 @@ def register_model(model_info, run_id: str) -> str:
 @click.option("--year", default=2024, show_default=True)
 @click.option("--month", default=1, show_default=True)
 @click.option("--color", default="green", show_default=True)
-def main(year: int, month: int, color: str) -> None:
+@click.option("--test-size", default=0.2, show_default=True)
+@click.option("--random-state", default=42, show_default=True)
+def main(year: int, month: int, color: str, test_size: float, random_state: int) -> None:
     load_dotenv()
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
     mlflow.set_experiment(EXPERIMENT_NAME)
 
-    X_train, X_test, y_train, y_test = split(load_data(year, month, color))
+    data_file = download_data(year, month, color)
+    df_raw = pd.read_parquet(data_file)
+    df = preprocess(df_raw)
+    X_train, X_test, y_train, y_test = split(df, test_size, random_state)
 
     with mlflow.start_run() as run:
         mlflow.set_tags(
@@ -97,23 +108,43 @@ def main(year: int, month: int, color: str) -> None:
                 "model": "linear regression",
                 "developer": "Florian Ebner",
                 "dataset": f"{color}-taxi",
-                "year": year,
-                "month": month,
                 "features": FEATURES,
                 "target": TARGET,
+                "data_file": data_file.name,
+                "data_md5": file_md5(data_file),
             }
         )
+        mlflow.log_params(
+            {
+                "year": year,
+                "month": month,
+                "color": color,
+                "test_size": test_size,
+                "random_state": random_state,
+                "model_type": "DictVectorizer+LinearRegression",
+            }
+        )
+
         pipeline = train(X_train, y_train)
-        rmse = evaluate(pipeline, X_test, y_test)
-        mlflow.log_metric("rmse", rmse)
+        metrics = {
+            "rmse_train": evaluate(pipeline, X_train, y_train),
+            "rmse_test": evaluate(pipeline, X_test, y_test),
+            "rows_before_filtering": len(df_raw),
+            "rows_after_filtering": len(df),
+        }
+        mlflow.log_metrics(metrics)
 
         model_path = save_model(pipeline)
+        METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n")
+        mlflow.log_artifact(str(METRICS_PATH), artifact_path="reports")
+
         model_info = mlflow.sklearn.log_model(
             sk_model=pipeline, name="mlflow-model", serialization_format="skops"
         )
         version = register_model(model_info, run.info.run_id)
 
-    click.echo(f"RMSE: {rmse:.4f}")
+    click.echo(json.dumps(metrics, indent=2))
     click.echo(f"Saved model: {model_path.relative_to(ROOT_DIR)}")
     click.echo(f"Registered {REGISTERED_MODEL_NAME} v{version} as 'production'")
 

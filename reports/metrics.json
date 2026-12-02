@@ -1,0 +1,6 @@
+{
+  "rmse_train": 4.940190523641502,
+  "rmse_test": 5.0688455076200185,
+  "rows_before_filtering": 56551,
+  "rows_after_filtering": 52386
+}

@@ -13,8 +13,8 @@ Deliverables from [project-description.md](project-description.md), checked off 
 | 1. Refactor training code | Training code outside the notebook | ✅ | [src/preprocess.py](src/preprocess.py), [src/train.py](src/train.py) |
 | | A repeatable training command | ✅ | [Train the Model](#train-the-model) |
 | | A saved model artifact | ✅ | `models/model.joblib` (git-ignored) + MLflow registry |
-| 2. Track data and experiments | DVC metadata committed to the repository | ⬜ | |
-| | An MLflow run showing a successful training execution | ⬜ | |
+| 2. Track data and experiments | DVC metadata committed to the repository | ✅ | [dvc.yaml](dvc.yaml), [dvc.lock](dvc.lock), [params.yaml](params.yaml), [.dvc/config](.dvc/config) |
+| | An MLflow run showing a successful training execution | ✅ | Experiment `green-taxi-monitoring` in `mlflow.db` (see [Train the Model](#train-the-model)) |
 | 3. Automate training | A working GitHub Actions workflow | ⬜ | |
 | | Evidence that the workflow completes successfully | ⬜ | |
 | 4. Serve the model | Runnable API code | ⬜ | |
@@ -25,24 +25,45 @@ Deliverables from [project-description.md](project-description.md), checked off 
 
 ## Train the Model
 
-Run from the repository root (after `uv sync` and `cp .env.example .env`, see [Setup](#setup)):
+Training runs as a DVC pipeline. From the repository root (after `uv sync` and `cp .env.example .env`, see [Setup](#setup)):
 
 ```bash
-uv run python -m src.train                          # defaults: --year 2024 --month 1 --color green
-uv run python -m src.train --year 2024 --month 2    # train on another month
+uv run dvc repro          # download data (if needed) and train, using params.yaml
+uv run dvc metrics show   # print reports/metrics.json
+uv run dvc params diff    # compare params.yaml with the last committed run
 ```
 
-The command:
+The pipeline ([dvc.yaml](dvc.yaml)) has two stages:
 
-1. Downloads `data/<color>_tripdata_<year>-<month>.parquet` if it is not present yet.
-2. Computes trip duration, removes outliers (1–60 min, 0.1–100 miles) and keeps `PULocationID`, `DOLocationID`, `trip_distance`.
-3. Trains a `DictVectorizer` + `LinearRegression` pipeline on an 80/20 split (`random_state=42`).
-4. Saves the model to `models/model.joblib`.
-5. Logs tags, the test RMSE and the model to the MLflow experiment `green-taxi-monitoring`, registers it as `green-taxi-ride-duration` and moves the `production` alias to the new version.
+| Stage | Command | Inputs | Outputs |
+|---|---|---|---|
+| `download` | `python -m src.download` | `params.yaml: data` | `data/green_tripdata_2024-01.parquet` |
+| `train` | `python -m src.train` | data file, `src/`, `uv.lock`, `params.yaml: data, train` | `models/model.joblib`, `reports/metrics.json` |
+
+DVC only re-runs a stage when one of its inputs changed. To train on another month, edit `data.year` / `data.month` in [params.yaml](params.yaml) and run `uv run dvc repro` again. `dvc.lock` records the exact hashes of the data, code and model of the last run; commit it together with your code changes.
+
+The `train` stage:
+
+1. Computes trip duration, removes outliers (1–60 min, 0.1–100 miles) and keeps `PULocationID`, `DOLocationID`, `trip_distance`.
+2. Trains a `DictVectorizer` + `LinearRegression` pipeline on an 80/20 split (`random_state=42`).
+3. Saves the model to `models/model.joblib` and the metrics to `reports/metrics.json`.
+4. Logs params, metrics (`rmse_train`, `rmse_test`, row counts), tags and the model to the MLflow experiment `green-taxi-monitoring`. The tag `data_md5` equals the data hash in `dvc.lock`, linking every MLflow run to its DVC data version.
+5. Registers the model as `green-taxi-ride-duration` and moves the `production` alias to the new version.
 
 Baseline (green taxi, January 2024): **test RMSE = 5.0688 minutes**, identical to the original notebook.
 
 Inspect runs with `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000`.
+
+### Data storage
+
+The raw data and the model live in DVC, not in Git. Locally they are pushed to a DVC remote in a sibling folder, `../dvc-local-remote`:
+
+```bash
+uv run dvc push   # store data + model in the local remote
+uv run dvc pull   # restore them (e.g. in a fresh clone on the same machine)
+```
+
+Without access to that remote (for example in CI), `uv run dvc repro` re-downloads the data from the TLC source and rebuilds the model.
 
 ## Learning Objectives
 

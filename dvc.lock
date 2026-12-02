@@ -1,0 +1,62 @@
+schema: '2.0'
+stages:
+  download:
+    cmd: uv run python -m src.download --year 2024 --month 01 --color green
+    deps:
+    - path: src/download.py
+      hash: md5
+      md5: b0bce18d3d4fb9836eb2138259cd76d3
+      size: 1241
+    params:
+      params.yaml:
+        data:
+          color: green
+          year: 2024
+          month: '01'
+    outs:
+    - path: data/green_tripdata_2024-01.parquet
+      hash: md5
+      md5: 33f3af0093a4bea95512fbd0df7f1b84
+      size: 1362284
+  train:
+    cmd: uv run python -m src.train --year 2024 --month 01 --color green 
+      --test-size 0.2 --random-state 42
+    deps:
+    - path: data/green_tripdata_2024-01.parquet
+      hash: md5
+      md5: 33f3af0093a4bea95512fbd0df7f1b84
+      size: 1362284
+    - path: src/download.py
+      hash: md5
+      md5: b0bce18d3d4fb9836eb2138259cd76d3
+      size: 1241
+    - path: src/preprocess.py
+      hash: md5
+      md5: efff5521fd319e3e7319983fb6479440
+      size: 730
+    - path: src/train.py
+      hash: md5
+      md5: 55202851f58cbb28fbb789eafb6dcc82
+      size: 5365
+    - path: uv.lock
+      hash: md5
+      md5: aa105b230df6169abd7dc3132068a92a
+      size: 861606
+    params:
+      params.yaml:
+        data:
+          color: green
+          year: 2024
+          month: '01'
+        train:
+          test_size: 0.2
+          random_state: 42
+    outs:
+    - path: models/model.joblib
+      hash: md5
+      md5: 06176a44ceec42fb2ae0588966b7d363
+      size: 14514
+    - path: reports/metrics.json
+      hash: md5
+      md5: efb997408c1e2dc9d284eee0b2a86fa8
+      size: 146
