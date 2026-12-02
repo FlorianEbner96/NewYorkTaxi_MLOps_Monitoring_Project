@@ -40,8 +40,8 @@ stages:
       size: 6388
     - path: uv.lock
       hash: md5
-      md5: baf591521c54955c82ea98b7bad5966b
-      size: 856833
+      md5: 0e3a7da7cfc5267ab9c6bdfe82d88891
+      size: 809586
     params:
       params.yaml:
         data:
