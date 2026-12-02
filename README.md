@@ -16,7 +16,7 @@ Deliverables from [project-description.md](project-description.md), checked off 
 | 2. Track data and experiments | DVC metadata committed to the repository | ✅ | [dvc.yaml](dvc.yaml), [dvc.lock](dvc.lock), [params.yaml](params.yaml), [.dvc/config](.dvc/config) |
 | | An MLflow run showing a successful training execution | ✅ | Experiment `green-taxi-monitoring` in `mlflow.db` (see [Train the Model](#train-the-model)) |
 | 3. Automate training | A working GitHub Actions workflow | ✅ | [.github/workflows/train.yaml](.github/workflows/train.yaml), see [Automated Training (CI)](#automated-training-ci) |
-| | Evidence that the workflow completes successfully | ⬜ | |
+| | Evidence that the workflow completes successfully | ✅ | [Successful run](<paste-run-url-here>) |
 | 4. Serve the model | Runnable API code | ⬜ | |
 | | An example request that returns a prediction | ⬜ | |
 | 5. Add monitoring | Visible Prometheus metrics | ⬜ | |
