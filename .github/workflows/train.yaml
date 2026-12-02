@@ -70,6 +70,9 @@ jobs:
       - name: Train model (DVC stage `train`, logs to MLflow)
         run: uv run dvc repro train
 
+      - name: Smoke test the API with the newly registered model
+        run: uv run python -m src.check_api
+
       - name: Build metrics report
         run: |
           {

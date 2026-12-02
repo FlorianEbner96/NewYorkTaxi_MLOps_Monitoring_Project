@@ -17,8 +17,8 @@ Deliverables from [project-description.md](project-description.md), checked off 
 | | An MLflow run showing a successful training execution | ✅ | Experiment `green-taxi-monitoring` in `mlflow.db` (see [Train the Model](#train-the-model)) |
 | 3. Automate training | A working GitHub Actions workflow | ✅ | [.github/workflows/train.yaml](.github/workflows/train.yaml), see [Automated Training (CI)](#automated-training-ci) |
 | | Evidence that the workflow completes successfully | ✅ | [Successful run](<paste-run-url-here>) |
-| 4. Serve the model | Runnable API code | ⬜ | |
-| | An example request that returns a prediction | ⬜ | |
+| 4. Serve the model | Runnable API code | ✅ | [src/api.py](src/api.py), see [Serve the Model](#serve-the-model) |
+| | An example request that returns a prediction | ✅ | [Example request](#example-request), smoke test [src/check_api.py](src/check_api.py) |
 | 5. Add monitoring | Visible Prometheus metrics | ⬜ | |
 | | A Grafana dashboard with at least one useful panel | ⬜ | |
 | | Evidently output connected to the prediction flow | ⬜ | |
@@ -76,12 +76,57 @@ Without access to that remote (for example in CI), `uv run dvc repro` re-downloa
 | Data check | `git diff --exit-code dvc.lock` **fails** the run if the downloaded file differs from the hash committed in `dvc.lock`, i.e. the source data changed. |
 | Stale-lock check | **Warns** if code, params or `uv.lock` changed without an updated `dvc.lock`. Fix: run `uv run dvc repro` locally and commit `dvc.lock`. |
 | `dvc repro train` | Trains the model and logs the run to a fresh MLflow SQLite store. |
+| API smoke test | `python -m src.check_api` loads the newly registered model in the API and sends a health, a prediction and an invalid request. |
 | Metrics report | `dvc metrics show` and `dvc metrics diff origin/main`, written to the run's job summary and, on pull requests, posted as a comment via CML. |
 | Artifact upload | `models/model.joblib`, `reports/metrics.json`, `mlflow.db` and `mlruns/` as `training-run-<commit-sha>`. |
 
 To inspect a CI training run in MLflow, download the artifact from the run page, unzip it and run `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001` inside the unzipped folder.
 
 Line endings are fixed to LF in [.gitattributes](.gitattributes) so that the hashes in `dvc.lock` are identical on Windows and in Linux CI.
+
+## Serve the Model
+
+[src/api.py](src/api.py) is a FastAPI app that loads `green-taxi-ride-duration@production` from the MLflow model registry on startup (train first with `uv run dvc repro`). Start it from the repository root:
+
+```bash
+uv run uvicorn src.api:app --reload --port 8000
+```
+
+| Endpoint | Description |
+|---|---|
+| `GET /health` | Status and the registry version currently served. |
+| `POST /predict` | Predicted trip duration in minutes for one trip. |
+| `GET /docs` | Swagger UI with the request/response schema and a "Try it out" button. |
+
+Scope: this is a historical replay. `trip_distance` is the taximeter distance of a completed trip, not an estimate available at pickup.
+
+### Example request
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 2.0}'
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType "application/json" -Body '{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 2.0}'
+```
+
+Response:
+
+```json
+{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 2.0, "duration_minutes": 11.05, "model_version": "9"}
+```
+
+Unknown fields, zone IDs below 1 and non-positive distances are rejected with HTTP 422.
+
+Smoke test without starting a server (also runs in CI):
+
+```bash
+uv run python -m src.check_api
+```
 
 ## Learning Objectives
 
@@ -104,7 +149,7 @@ By the end of this repository, you should be able to:
 
 | File / Folder | Description |
 |---|---|
-| [**src**](src/) | Refactored taxi training code: preprocessing and the `src.train` entry point. |
+| [**src**](src/) | Taxi pipeline code: `download`, `preprocess`, `train` (DVC stages), `api` (FastAPI) and `check_api` (smoke test). |
 | [**assets**](assets/) | Visual aids referenced in the repository. |
 | [**solution/README.md**](solution/README.md) | Optional reference workflow using Iris, DVC, MLflow, FastAPI, and monitoring. |
 | [**solution/src**](solution/src/) | Data preparation, training, API, and report scripts for the reference solution. |
@@ -139,6 +184,7 @@ The notebook uses a local MLflow SQLite tracking store. The reference solution p
 | Service | Local URL |
 |---|---|
 | Notebook MLflow UI (when started) | <http://127.0.0.1:5000> |
+| Taxi prediction API / Swagger UI (`uv run uvicorn src.api:app --port 8000`) | <http://127.0.0.1:8000/docs> |
 | Reference prediction API / Swagger UI | <http://127.0.0.1:8000/docs> |
 | Prometheus targets | <http://127.0.0.1:9090/targets> |
 | Grafana | <http://127.0.0.1:3000> |
