@@ -158,7 +158,7 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Notebook downloads stay local; DVC metadata must remain versionable.
+# Downloaded TLC data is versioned by DVC (dvc.lock), not by Git.
 /data/*.parquet
 
 # Local MLflow artifacts
