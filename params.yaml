@@ -1,0 +1,8 @@
+data:
+  color: green
+  year: 2024
+  month: "01" # quoted so the zero-padded value can be used in file paths
+
+train:
+  test_size: 0.2
+  random_state: 42
