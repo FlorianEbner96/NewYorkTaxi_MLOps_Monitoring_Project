@@ -36,8 +36,8 @@ stages:
       size: 730
     - path: src/train.py
       hash: md5
-      md5: 6fb6f1cf17d17f0a7f5576c8ac77c147
-      size: 5458
+      md5: d24d389f0fc656e0e3d646667b6e0987
+      size: 6388
     - path: uv.lock
       hash: md5
       md5: baf591521c54955c82ea98b7bad5966b

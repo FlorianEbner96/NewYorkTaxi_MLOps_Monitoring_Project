@@ -19,9 +19,32 @@ Deliverables from [project-description.md](project-description.md), checked off 
 | | Evidence that the workflow completes successfully | ✅ | [Successful run](<paste-run-url-here>) |
 | 4. Serve the model | Runnable API code | ✅ | [src/api.py](src/api.py), see [Serve the Model](#serve-the-model) |
 | | An example request that returns a prediction | ✅ | [Example request](#example-request), smoke test [src/check_api.py](src/check_api.py) |
-| 5. Add monitoring | Visible Prometheus metrics | ⬜ | |
-| | A Grafana dashboard with at least one useful panel | ⬜ | |
-| | Evidently output connected to the prediction flow | ⬜ | |
+| 5. Add monitoring | Visible Prometheus metrics | ✅ | API `/metrics`, Prometheus at <http://127.0.0.1:9090>, see [Monitoring](#monitoring) |
+| | A Grafana dashboard with at least one useful panel | ✅ | [Green Taxi Monitoring](monitoring/grafana/dashboards/green-taxi-monitoring.json): 13 panels (service health, drift, pipeline) |
+| | Evidently output connected to the prediction flow | ✅ | [src/monitoring.py](src/monitoring.py): drift scores in Prometheus/Grafana + HTML report at `/report` |
+
+## Quick Start
+
+Requires Docker Desktop running, `uv sync` and `cp .env.example .env` (see [Setup](#setup)).
+
+```bash
+docker compose up -d --build            # MLflow server, API, Prometheus, Grafana
+uv run dvc repro                        # train + register the model in the MLflow server
+                                        # (first time on a fresh MLflow volume: uv run dvc repro -f train)
+docker compose restart api              # API loads the new @production model
+uv run python -m src.send_requests      # replay 1000 normal January trips
+uv run python -m src.send_requests --n 600 --drift   # replay a deliberately shifted batch
+```
+
+| Service | URL |
+|---|---|
+| MLflow UI (runs + model registry) | <http://127.0.0.1:5001> |
+| Prediction API / Swagger UI | <http://127.0.0.1:8000/docs> |
+| Evidently drift report | <http://127.0.0.1:8000/report> |
+| Prometheus | <http://127.0.0.1:9090> |
+| Grafana dashboard (login `admin` / `admin`) | <http://127.0.0.1:3000/d/green-taxi-monitoring> |
+
+Stop everything with `docker compose down` (add `-v` to also delete the MLflow volume with all runs and models).
 
 ## Train the Model
 
@@ -48,11 +71,12 @@ The `train` stage:
 2. Trains a `DictVectorizer` + `LinearRegression` pipeline on an 80/20 split (`random_state=42`).
 3. Saves the model to `models/model.joblib` and the metrics to `reports/metrics.json`.
 4. Logs params, metrics (`rmse_train`, `rmse_test`, row counts), tags and the model to the MLflow experiment `green-taxi-monitoring`. The tag `data_md5` equals the data hash in `dvc.lock`, linking every MLflow run to its DVC data version.
-5. Registers the model as `green-taxi-ride-duration` and moves the `production` alias to the new version.
+5. Logs the test features plus the model's predictions as `reference/reference.parquet`: the reference dataset for drift monitoring, always stored with the model it belongs to.
+6. Registers the model as `green-taxi-ride-duration` and moves the `production` alias to the new version.
 
 Baseline (green taxi, January 2024): **test RMSE = 5.0688 minutes**, identical to the original notebook.
 
-Inspect runs with `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000`.
+MLflow tracking goes to the MLflow server from `docker-compose.yaml` (`MLFLOW_TRACKING_URI=http://localhost:5001` in `.env`); inspect runs at <http://127.0.0.1:5001>. Without Docker, set `MLFLOW_TRACKING_URI=sqlite:///mlflow.db` in `.env` to use a local file store instead.
 
 ### Data storage
 
@@ -80,13 +104,15 @@ Without access to that remote (for example in CI), `uv run dvc repro` re-downloa
 | Metrics report | `dvc metrics show` and `dvc metrics diff origin/main`, written to the run's job summary and, on pull requests, posted as a comment via CML. |
 | Artifact upload | `models/model.joblib`, `reports/metrics.json`, `mlflow.db` and `mlruns/` as `training-run-<commit-sha>`. |
 
-To inspect a CI training run in MLflow, download the artifact from the run page, unzip it and run `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001` inside the unzipped folder.
+To inspect a CI training run in MLflow, download the artifact from the run page, unzip it and run `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5002` inside the unzipped folder.
 
 Line endings are fixed to LF in [.gitattributes](.gitattributes) so that the hashes in `dvc.lock` are identical on Windows and in Linux CI.
 
 ## Serve the Model
 
-[src/api.py](src/api.py) is a FastAPI app that loads `green-taxi-ride-duration@production` from the MLflow model registry on startup (train first with `uv run dvc repro`). Start it from the repository root:
+[src/api.py](src/api.py) is a FastAPI app that loads `green-taxi-ride-duration@production` (model + drift reference) from the MLflow model registry. It runs as the `api` service in [docker-compose.yaml](docker-compose.yaml), built from the [Dockerfile](Dockerfile). If no model is registered yet, the API still starts and `/predict` answers 503 until one is available. After retraining, `docker compose restart api` loads the new `production` version.
+
+Without Docker (port 8000 must be free):
 
 ```bash
 uv run uvicorn src.api:app --reload --port 8000
@@ -96,6 +122,8 @@ uv run uvicorn src.api:app --reload --port 8000
 |---|---|
 | `GET /health` | Status and the registry version currently served. |
 | `POST /predict` | Predicted trip duration in minutes for one trip. |
+| `GET /metrics` | Prometheus metrics (service health, drift, served model). |
+| `GET /report` | Latest Evidently drift report (HTML), available after 500 predictions. |
 | `GET /docs` | Swagger UI with the request/response schema and a "Try it out" button. |
 
 Scope: this is a historical replay. `trip_distance` is the taximeter distance of a completed trip, not an estimate available at pickup.
@@ -117,7 +145,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType "
 Response:
 
 ```json
-{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 2.0, "duration_minutes": 11.05, "model_version": "9"}
+{"PULocationID": 74, "DOLocationID": 75, "trip_distance": 2.0, "duration_minutes": 11.05, "model_version": "3"}
 ```
 
 Unknown fields, zone IDs below 1 and non-positive distances are rejected with HTTP 422.
@@ -127,6 +155,53 @@ Smoke test without starting a server (also runs in CI):
 ```bash
 uv run python -m src.check_api
 ```
+
+## Monitoring
+
+```mermaid
+flowchart LR
+    C["src/send_requests.py"] -->|POST /predict| A["API (FastAPI)"]
+    M["MLflow server<br>model + reference"] -->|load @production| A
+    A -->|rolling window<br>500 predictions| E["Evidently<br>(inside the API)"]
+    E -->|drift gauges| A
+    E --> R["/report<br>HTML"]
+    P["Prometheus"] -->|scrape /metrics every 5s| A
+    G["Grafana"] -->|PromQL| P
+```
+
+**Prometheus metrics** exposed by the API on `/metrics`:
+
+| Metric | Meaning |
+|---|---|
+| `http_requests_total{method, endpoint, status}` | Request count per endpoint and status code. |
+| `http_request_duration_seconds{endpoint}` | Latency histogram. |
+| `evidently_drift_score{feature}`, `evidently_drift_threshold{feature}`, `evidently_drift_detected{feature}` | Latest drift result per feature. |
+| `evidently_drifted_features_share`, `evidently_window_rows`, `evidently_last_report_timestamp_seconds` | Overall drift and monitoring freshness. |
+| `model_version`, `model_trained_timestamp_seconds`, `model_rmse_test_minutes` | Which model is served, when it was trained and its test RMSE. |
+
+**Grafana dashboard** [Green Taxi Monitoring](monitoring/grafana/dashboards/green-taxi-monitoring.json), provisioned automatically from [monitoring/grafana](monitoring/grafana/):
+
+| Row | Panels |
+|---|---|
+| Service health | API up, requests per second, error rate (4xx vs 5xx), `/predict` latency p50/p95 |
+| Drift (Evidently) | Drift score for `trip_distance` + `prediction` and for the two zones (with threshold lines), drift detected per feature, share of drifted features, rows in window, time since last report |
+| Pipeline | Served model version, model age, test RMSE of the served model |
+
+**Evidently** ([src/monitoring.py](src/monitoring.py)) runs inside the API. Every prediction goes into a rolling window of the last 500 predictions. Once the window is full, and then every 100 predictions, a background thread compares it with the reference data of the served model:
+
+| Feature | Method | Threshold |
+|---|---|---|
+| `trip_distance`, `prediction` | Wasserstein distance (normed) | 0.2 |
+| `PULocationID`, `DOLocationID` | Jensen-Shannon distance | 0.4 |
+
+The thresholds come from replays of normal January trips: with 500 rows, random sampling noise alone reached up to 0.12 for the numeric features and 0.26 for the zones (~200 categories each), so Evidently's default of 0.1 would report drift on normal traffic. Measured results:
+
+| Traffic | `trip_distance` | `prediction` | `PULocationID` | `DOLocationID` | Drifted |
+|---|---|---|---|---|---|
+| Normal (`send_requests`) | 0.06 | 0.05 | 0.17 | 0.23 | 0 % |
+| Shifted (`send_requests --drift`: distance ×2, all drop-offs at JFK, zone 132) | 0.83 | 0.35 | 0.17 | 0.82 | 75 % |
+
+The pickup zone is unchanged in the shifted batch, so it correctly stays below its threshold.
 
 ## Learning Objectives
 

@@ -27,6 +27,11 @@ def main() -> None:
         assert invalid.status_code == 422, invalid.text
         print("POST /predict (invalid input) -> 422 as expected")
 
+        metrics = client.get("/metrics").text
+        for name in ("http_requests_total", "model_version", "model_rmse_test_minutes"):
+            assert name in metrics, f"{name} missing from /metrics"
+        print("GET /metrics -> Prometheus metrics present")
+
     print("API smoke test passed.")
 
 
