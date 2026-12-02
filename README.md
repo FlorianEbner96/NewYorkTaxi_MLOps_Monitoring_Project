@@ -15,7 +15,7 @@ Deliverables from [project-description.md](project-description.md), checked off 
 | | A saved model artifact | ✅ | `models/model.joblib` (git-ignored) + MLflow registry |
 | 2. Track data and experiments | DVC metadata committed to the repository | ✅ | [dvc.yaml](dvc.yaml), [dvc.lock](dvc.lock), [params.yaml](params.yaml), [.dvc/config](.dvc/config) |
 | | An MLflow run showing a successful training execution | ✅ | Experiment `green-taxi-monitoring` in `mlflow.db` (see [Train the Model](#train-the-model)) |
-| 3. Automate training | A working GitHub Actions workflow | ⬜ | |
+| 3. Automate training | A working GitHub Actions workflow | ✅ | [.github/workflows/train.yaml](.github/workflows/train.yaml), see [Automated Training (CI)](#automated-training-ci) |
 | | Evidence that the workflow completes successfully | ⬜ | |
 | 4. Serve the model | Runnable API code | ⬜ | |
 | | An example request that returns a prediction | ⬜ | |
@@ -65,6 +65,24 @@ uv run dvc pull   # restore them (e.g. in a fresh clone on the same machine)
 
 Without access to that remote (for example in CI), `uv run dvc repro` re-downloads the data from the TLC source and rebuilds the model.
 
+## Automated Training (CI)
+
+[.github/workflows/train.yaml](.github/workflows/train.yaml) retrains the model with GitHub Actions. It runs on pull requests into `main` and pushes to `main` that touch `src/`, the DVC files, `params.yaml`, the dependencies or the workflow itself, and manually via **Actions → Train taxi model → Run workflow**.
+
+| Step | What it does |
+|---|---|
+| `uv sync --locked` | Installs the exact dependencies from `uv.lock` (Python 3.13). |
+| `dvc repro download` | Re-downloads the TLC data (the local DVC remote is not reachable from GitHub). |
+| Data check | `git diff --exit-code dvc.lock` **fails** the run if the downloaded file differs from the hash committed in `dvc.lock`, i.e. the source data changed. |
+| Stale-lock check | **Warns** if code, params or `uv.lock` changed without an updated `dvc.lock`. Fix: run `uv run dvc repro` locally and commit `dvc.lock`. |
+| `dvc repro train` | Trains the model and logs the run to a fresh MLflow SQLite store. |
+| Metrics report | `dvc metrics show` and `dvc metrics diff origin/main`, written to the run's job summary and, on pull requests, posted as a comment via CML. |
+| Artifact upload | `models/model.joblib`, `reports/metrics.json`, `mlflow.db` and `mlruns/` as `training-run-<commit-sha>`. |
+
+To inspect a CI training run in MLflow, download the artifact from the run page, unzip it and run `uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001` inside the unzipped folder.
+
+Line endings are fixed to LF in [.gitattributes](.gitattributes) so that the hashes in `dvc.lock` are identical on Windows and in Linux CI.
+
 ## Learning Objectives
 
 By the end of this repository, you should be able to:
@@ -92,6 +110,7 @@ By the end of this repository, you should be able to:
 | [**solution/src**](solution/src/) | Data preparation, training, API, and report scripts for the reference solution. |
 | [**solution/monitoring**](solution/monitoring/) | Prometheus configuration and provisioned Grafana dashboard. |
 | [**solution/docker-compose.yaml**](solution/docker-compose.yaml) | The three-service reference stack. |
+| [**.github/workflows/train.yaml**](.github/workflows/train.yaml) | Taxi training workflow: DVC pipeline, MLflow logging, metrics report. |
 | [**.github/workflows/reference-solution.yaml**](.github/workflows/reference-solution.yaml) | Existing workflow that validates the reference pipeline and API. |
 | [**pyproject.toml**](pyproject.toml) | Project configuration and dependencies. |
 | [**uv.lock**](uv.lock) | Dependency lock file shared by the notebook and reference solution. |
